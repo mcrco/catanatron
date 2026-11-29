@@ -2253,7 +2253,7 @@ function renderReplayMove() {
       const grade = GRADES[move.g] || { mark: "", label: move.g };
       const loss = move.b - move.p;
       rows[2] = html`<span class="grade grade-${move.g}">${grade.mark ? html`<b>${grade.mark}</b> ` : html``}${grade.label}</span>${loss > 0 ? html` <span class="muted">(−${(loss / 10).toFixed(1)} pts of win chance)</span>` : html``}${move.d ? html` <span class="muted">· checked with ${move.d} sims</span>` : html``}`;
-      rows[3] = move.g !== "best" ? html`best${ON_BOARD.has(move.a[1]) ? " (dashed green)" : ""}: ${actionLabel(move.a)} · ${pct(move.b)} to win, played ${pct(move.p)}`
+      rows[3] = move.g !== "best" ? html`best: ${actionLabel(move.a)} · ${pct(move.b)} vs ${pct(move.p)}`
         : html`${pct(move.p)} to win · ${move.n} options`;
     } else if (r.analysis) {
       rows[2] = html`<span class="muted">not graded</span>`;
@@ -2263,6 +2263,12 @@ function renderReplayMove() {
   const classes = ["label", "move-line", "grade-line", "muted"];
   setHtml(box, html`<div class="move-card">${rows.map((row, i) => html`<div class="${classes[i]}">${row}</div>`)}</div>`);
   for (const line of box.querySelectorAll(".move-card > div")) line.title = line.textContent.trim();
+  const graded = r.at > 0 ? r.moves[r.at - 1] : null;
+  if (graded && graded.g !== "best") {
+    box.querySelector(".move-card > div:last-child").title =
+      `best move: ${actionLabel(graded.a)}, ${pct(graded.b)} to win; the move played, ${pct(graded.p)}`
+      + (ON_BOARD.has(graded.a[1]) ? " (the best move is dashed green on the board)" : "");
+  }
 }
 function renderReplayControls() {
   // Built once per replay and then only updated: rebuilding the bar on every
