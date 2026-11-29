@@ -1602,16 +1602,36 @@ function actionLabel(action) {
       const give = value.slice(0, 4).filter((r) => r);
       return `Trade ${give.length} ${give[0].toLowerCase()} for 1 ${value[4].toLowerCase()}`;
     }
-    case "BUILD_SETTLEMENT": return `Settlement at node ${value}`;
-    case "BUILD_CITY": return `City at node ${value}`;
-    case "BUILD_ROAD": return `Road ${value.join("-")}`;
-    case "MOVE_ROBBER": return `Robber to ${value[0].join(",")}` + (value[1] ? `, steal from ${value[1]}` : "");
+    case "BUILD_SETTLEMENT": return placeLabel("Settlement", [value]) || `Settlement at node ${value}`;
+    case "BUILD_CITY": return placeLabel("City", [value]) || `City at node ${value}`;
+    case "BUILD_ROAD": return placeLabel("Road", value) || `Road ${value.join("-")}`;
+    case "MOVE_ROBBER": {
+      const tile = boardTiles().find((t) => t.coordinate.join(",") === value[0].join(","));
+      const thief = value[1] ? `, steal from ${session && session.game ? nameOf(value[1]) : value[1]}` : "";
+      return `Robber to ${tile ? tileName(tile) : value[0].join(",")}` + thief;
+    }
     case "ACCEPT_TRADE": return "Accept";
     case "REJECT_TRADE": return "Decline";
     case "CONFIRM_TRADE": return `Trade with ${session && session.game ? nameOf(value[10]) : value[10]}`;
     case "CANCEL_TRADE": return "Withdraw the offer";
     default: return type + " " + JSON.stringify(value);
   }
+}
+// A place on the board in a person's words: the tiles it touches ("wheat 6 · ore 8"),
+// since node numbers mean nothing to them. Null without a board (the caller keeps the numbers).
+function boardTiles() {
+  const board = session && session.game && session.game.board;
+  return (board || []).filter((tile) => tile.type === "land");
+}
+function tileName(tile) { return tile.resource ? `${tile.resource.toLowerCase()} ${tile.number}` : "desert"; }
+function placeLabel(piece, nodes) {
+  const touching = boardTiles().filter((tile) => {
+    const corners = Object.values(tile.nodes).map(String);
+    return nodes.every((node) => corners.includes(String(node)));
+  }).map(tileName);
+  if (!touching.length) return null;
+  if (piece !== "Road") return `${piece} on ${touching.join(" · ")}`;
+  return touching.length > 1 ? `Road between ${touching.join(" and ")}` : `Road on the coast of ${touching[0]}`;
 }
 const ON_BOARD = new Set(["BUILD_SETTLEMENT", "BUILD_CITY", "BUILD_ROAD", "MOVE_ROBBER"]);
 
@@ -2233,7 +2253,7 @@ function renderReplayMove() {
       const grade = GRADES[move.g] || { mark: "", label: move.g };
       const loss = move.b - move.p;
       rows[2] = html`<span class="grade grade-${move.g}">${grade.mark ? html`<b>${grade.mark}</b> ` : html``}${grade.label}</span>${loss > 0 ? html` <span class="muted">(−${(loss / 10).toFixed(1)} pts of win chance)</span>` : html``}${move.d ? html` <span class="muted">· checked with ${move.d} sims</span>` : html``}`;
-      rows[3] = move.g !== "best" ? html`best: ${actionLabel(move.a)} · ${pct(move.b)} to win, played ${pct(move.p)}`
+      rows[3] = move.g !== "best" ? html`best${ON_BOARD.has(move.a[1]) ? " (dashed green)" : ""}: ${actionLabel(move.a)} · ${pct(move.b)} to win, played ${pct(move.p)}`
         : html`${pct(move.p)} to win · ${move.n} options`;
     } else if (r.analysis) {
       rows[2] = html`<span class="muted">not graded</span>`;
@@ -2324,7 +2344,7 @@ function drawReplayHint(board, positions) {
     }
   };
   if (last && ON_BOARD.has(last[1])) mark(last, "#ffffff", false);
-  if (move && move.g !== "best" && move.g !== "excellent" && ON_BOARD.has(move.a[1])) mark(move.a, "#22c55e", true);
+  if (move && move.g !== "best" && ON_BOARD.has(move.a[1])) mark(move.a, "#22c55e", true);
 }
 
 // The side panel: the eval bar, the graph of every seat's chance over the
