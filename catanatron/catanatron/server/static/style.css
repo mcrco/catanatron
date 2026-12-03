@@ -511,10 +511,10 @@ svg text { pointer-events: none; font-family: "IBM Plex Mono", ui-monospace, mon
 #me .move-card { min-width: 0; contain: inline-size; }
 .move-line .who { font-weight: 500; }
 .grade { font-weight: 500; }
-.grade-best { color: var(--good); }
-.grade-excellent, .grade-good { color: var(--muted); }
-.grade-inaccuracy { color: var(--gold); }
-.grade-mistake { color: #d9730d; }
+.grade-brilliant { color: #1a9e96; }
+.grade-great { color: #4a7fb5; }
+.grade-good { color: var(--muted); }
+.grade-bad { color: var(--gold); }
 .grade-blunder { color: var(--error); }
 #actions .scrub { flex: 1 1 100%; min-width: 160px; accent-color: var(--text); }
 .evalbar { display: flex; height: 18px; border: 1px solid var(--line); margin: 4px 0 6px; overflow: hidden; }

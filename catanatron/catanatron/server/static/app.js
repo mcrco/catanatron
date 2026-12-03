@@ -2056,10 +2056,22 @@ function renderAsciiBoard() {
 // sat under) and replays it with every hand face up; the house analyzes the
 // games people played (each decision searched by a network from the mover's
 // seat: every seat's chance to win, the move's grade, the search's choice).
+// Five grades. By the win chance a move gives up against the search's best one:
+// good (under 1.5 points, the level of the network's first choice), bad (under
+// 5), blunder. And for a move that found the best one (within the search's
+// noise of it), by the depth that takes: great where the network with no
+// search would have played a bad move, brilliant where a shallow search would
+// have too.
 const GRADES = {
-  best: { mark: "", label: "best" }, excellent: { mark: "", label: "excellent" }, good: { mark: "", label: "good" },
-  inaccuracy: { mark: "?!", label: "inaccuracy" }, mistake: { mark: "?", label: "mistake" }, blunder: { mark: "??", label: "blunder" },
+  brilliant: { mark: "!!", label: "brilliant", ink: "#1a9e96", why: "the best move, where a shallow search would have gone wrong too: it takes a deep search to find" },
+  great: { mark: "!", label: "great", ink: "#4a7fb5", why: "the best move, where the network with no search would have played a bad one: it takes a search to find" },
+  good: { mark: "", label: "good", why: "within 1.5 points of the best move's win chance: the level of the network's first choice" },
+  bad: { mark: "?", label: "bad", why: "1.5 to 5 points of win chance under the best move" },
+  blunder: { mark: "??", label: "blunder", ink: "var(--error)", why: "5 points of win chance or more under the best move" },
 };
+// The grade of a loss in per mille (also how a review from before these grades is read).
+const lossGrade = (loss) => (loss < 15 ? "good" : loss < 50 ? "bad" : "blunder");
+const foundBest = (move) => move.g === "great" || move.g === "brilliant";
 const sameName = (a, b) => String(a || "").trim().replace(/\s+/g, " ").toLowerCase() === String(b || "").trim().replace(/\s+/g, " ").toLowerCase();
 function when(seconds) {
   const d = new Date(seconds * 1000);
@@ -2127,7 +2139,14 @@ class Replay {
   setAnalysis(analysis) {
     this.analysis = analysis;
     this.moves = {};
-    for (const move of (analysis && analysis.moves) || []) this.moves[move.i] = move;
+    this.grades = {};
+    const old = analysis && !(analysis.version >= 3);
+    for (const move of (analysis && analysis.moves) || []) {
+      if (old) move.g = lossGrade(move.b - move.p);
+      this.moves[move.i] = move;
+      const counts = this.grades[move.c] || (this.grades[move.c] = {});
+      counts[move.g] = (counts[move.g] || 0) + 1;
+    }
     this.evals = ((analysis && analysis.evals) || []).slice().sort((a, b) => a[0] - b[0]);
   }
   // A game without its review yet: ask again every 30 s for ten minutes (the house
@@ -2253,7 +2272,8 @@ function renderReplayMove() {
       const grade = GRADES[move.g] || { mark: "", label: move.g };
       const loss = move.b - move.p;
       rows[2] = html`<span class="grade grade-${move.g}">${grade.mark ? html`<b>${grade.mark}</b> ` : html``}${grade.label}</span>${loss > 0 ? html` <span class="muted">(−${(loss / 10).toFixed(1)} pts of win chance)</span>` : html``}${move.d ? html` <span class="muted">· checked with ${move.d} sims</span>` : html``}`;
-      rows[3] = move.g !== "best" ? html`best: ${actionLabel(move.a)} · ${pct(move.b)} vs ${pct(move.p)}`
+      rows[3] = foundBest(move) ? html`${shallower(move)[0]}: ${actionLabel(shallower(move)[1][0])} · ${pct(shallower(move)[1][1])} vs ${pct(move.p)}`
+        : loss > 0 ? html`best: ${actionLabel(move.a)} · ${pct(move.b)} vs ${pct(move.p)}`
         : html`${pct(move.p)} to win · ${move.n} options`;
     } else if (r.analysis) {
       rows[2] = html`<span class="muted">not graded</span>`;
@@ -2264,11 +2284,24 @@ function renderReplayMove() {
   setHtml(box, html`<div class="move-card">${rows.map((row, i) => html`<div class="${classes[i]}">${row}</div>`)}</div>`);
   for (const line of box.querySelectorAll(".move-card > div")) line.title = line.textContent.trim();
   const graded = r.at > 0 ? r.moves[r.at - 1] : null;
-  if (graded && graded.g !== "best") {
-    box.querySelector(".move-card > div:last-child").title =
-      `best move: ${actionLabel(graded.a)}, ${pct(graded.b)} to win; the move played, ${pct(graded.p)}`
+  if (!graded) return;
+  const [gradeLine, detail] = [box.querySelector(".move-card > div:nth-child(3)"), box.querySelector(".move-card > div:last-child")];
+  if (GRADES[graded.g]) gradeLine.title = `${GRADES[graded.g].label}: ${GRADES[graded.g].why}`;
+  if (foundBest(graded)) {
+    const [, [action, value], who] = shallower(graded);
+    detail.title = `${who} plays ${actionLabel(action).toLowerCase()}, ${pct(value)} to win; the move played, ${pct(graded.p)}`;
+  } else if (graded.b > graded.p) {
+    detail.title = `best move: ${actionLabel(graded.a)}, ${pct(graded.b)} to win; the move played, ${pct(graded.p)}`
       + (ON_BOARD.has(graded.a[1]) ? " (the best move is dashed green on the board)" : "");
   }
+}
+// What a great or brilliant move beat: [who in short, [their move, its win
+// chance], who in full], the shallow search for a brilliant one, the network
+// with no search for a great one.
+function shallower(move) {
+  const sims = session.analysis && session.analysis.engine && session.analysis.engine.shallow;
+  const search = `a ${sims || "shallow"}-sim search`;
+  return move.g === "brilliant" && move.y ? [`${sims || "few"} sims`, move.y, search] : ["no search", move.z, "with no search the network"];
 }
 function renderReplayControls() {
   // Built once per replay and then only updated: rebuilding the bar on every
@@ -2350,7 +2383,7 @@ function drawReplayHint(board, positions) {
     }
   };
   if (last && ON_BOARD.has(last[1])) mark(last, "#ffffff", false);
-  if (move && move.g !== "best" && ON_BOARD.has(move.a[1])) mark(move.a, "#22c55e", true);
+  if (move && move.b > move.p && ON_BOARD.has(move.a[1])) mark(move.a, "#22c55e", true);
 }
 
 // The side panel: the eval bar, the graph of every seat's chance over the
@@ -2381,8 +2414,9 @@ function renderReview() {
     if (d) graph.append(svg("path", { d, fill: "none", stroke: inkOf(c), "stroke-width": 1.6, "vector-effect": "non-scaling-stroke" }));
   });
   for (const move of Object.values(r.moves)) {
-    if (move.g !== "blunder" && move.g !== "mistake") continue;
-    graph.append(svg("circle", { cx: x(move.i + 1), cy: y(move.p), r: 2.4, fill: move.g === "blunder" ? "var(--error)" : "var(--gold)" }));
+    // The moves that stand out: blunders and the great and brilliant ones.
+    const ink = GRADES[move.g] && GRADES[move.g].ink;
+    if (ink) graph.append(svg("circle", { cx: x(move.i + 1), cy: y(move.p), r: 2.4, fill: ink }));
   }
   graph.append(svg("line", { x1: x(r.at), y1: 0, x2: x(r.at), y2: 90, stroke: "var(--text)", "stroke-width": 1, "vector-effect": "non-scaling-stroke" }));
   graph.onclick = (event) => {
@@ -2390,16 +2424,16 @@ function renderReview() {
     r.seek(((event.clientX - rect.left) / rect.width) * n);
     render();
   };
-  const grades = (r.analysis.summary && r.analysis.summary.grades) || {};
+  const shown = ["brilliant", "great", "bad", "blunder"];
   const rows = colors.map((c) => {
-    const counts = grades[c] || {};
+    const counts = r.grades[c] || {};
     const accuracy = r.analysis.summary.accuracy ? r.analysis.summary.accuracy[c] : null;
-    const marks = ["inaccuracy", "mistake", "blunder"].map((g) => (counts[g] ? html`<span class="grade grade-${g}">${counts[g]}${GRADES[g].mark}</span>` : html`<span class="grade muted">0${GRADES[g].mark}</span>`));
+    const marks = shown.map((g) => (counts[g] ? html`<span class="grade grade-${g}" title="${GRADES[g].label}: ${GRADES[g].why}">${counts[g]}${GRADES[g].mark}</span>` : html`<span class="grade muted" title="${GRADES[g].label}: ${GRADES[g].why}">0${GRADES[g].mark}</span>`));
     return html`<tr><td><span class="swatch" style="background:${swatch(c)}"></span>${seatName(c)}</td><td>${accuracy !== null && accuracy !== undefined ? `${accuracy}%` : "–"}</td><td>${marks}</td></tr>`;
   });
   const table = document.createElement("table");
   table.className = "review-table";
-  setHtml(table, html`<tr><th></th><th title="each move weighted by how much its choice mattered: free choices and decided positions count for little">accuracy</th><th>?! ? ??</th></tr>${rows}`);
+  setHtml(table, html`<tr><th></th><th title="each move weighted by how much its choice mattered: free choices and decided positions count for little">accuracy</th><th title="brilliant, great, bad, blunder">!! ! ? ??</th></tr>${rows}`);
   box.append(table);
 }
 
