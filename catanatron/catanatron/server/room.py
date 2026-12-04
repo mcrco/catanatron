@@ -353,6 +353,8 @@ class Room:
         #: What the last pushed room message said (seats, not spectators).
         self._room_sent: Optional[bytes] = None
         self._aborted_body: Optional[dict] = None
+        #: The seat that gave the game up (:meth:`on_forfeit`), if one did.
+        self.forfeit: Optional[int] = None
 
     # ===== describing =====
     def describe(self) -> dict:
@@ -366,6 +368,7 @@ class Room:
             "spectators": len(self.spectators),
             "game_id": self.game_id if self.status in ("playing", "finished") else None,
             **({"house_seats": self.house_seats()} if self.house_keys is not None else {}),
+            **({"forfeit": self.forfeit} if self.forfeit is not None else {}),
             **(
                 {
                     "bots_on_request": True,
@@ -826,6 +829,23 @@ class Room:
             return False
         seat.receipts += 1
         return True
+
+    def on_forfeit(self, seat: Seat, peer: Peer) -> None:
+        """A seat gives the game up. The room ends as a void that blames
+        nobody and names the seat (``"RED forfeited"``; the room's ``forfeit``
+        is its index), so every chain ends the way a void's does and the
+        game so far stays checkable. Only where nobody else's game is cut
+        short: a game of two, or one whose other seats are all bots (the
+        server's, or in house mode the house's)."""
+        self._check_connection(seat, peer)
+        if self.status != "playing" or self.game is None:
+            raise RoomError("no_game", "there is no game to forfeit")
+        bots = set(self.house_seats())
+        others = [s for s in self.seats if s is not seat]
+        if len(others) > 1 and not all(s.index in bots for s in others):
+            raise RoomError("bad_request", "other people are still playing")
+        self.forfeit = seat.index
+        self.abort(f"{seat.color.value} forfeited")
 
     def answer(self, outbox: Outbox, body: dict, commit: Optional[dict] = None) -> bool:
         """Push an error, within the recipient's allowance."""

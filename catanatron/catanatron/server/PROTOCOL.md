@@ -56,7 +56,7 @@ the `hello` on the connection the request is sent on):
 | `rejoin {protocol_version, public_key K, sig, last_seq}` | `sig = sign_K({domain: "catanatron-rejoin/1", room_id, nonce: N})` |
 | `reveal {client_seed, sig}` | `sig = sign_K({domain: "catanatron-reveal/1", commitments: C})` |
 | `action {statement, sig}` | `statement = {domain: "catanatron-action/1", commitments: C, index, seq, decide: H(head of the decide envelope), action}`, `sig = sign_K(statement)` |
-| `spectate`, `seat_bot {seat, spec}`, `add_bot`, `ping` | none |
+| `spectate`, `seat_bot {seat, spec}`, `add_bot`, `forfeit`, `ping` | none |
 
 A receipt's `submission` is `H({statement, sig})`: for an action, its
 statement; for a reveal, the reveal statement above. Statement and signature
@@ -145,8 +145,15 @@ the house token; an analysis is integers and strings only, like every request.
   second round: a new game needs a new room, with new commitments and new
   seeds from everyone. (Shutdown, a game every remote seat abandoned, or a
   server failure also end a room as `aborted`, without blame; its `game_id`
-  says whether the game had started.) `after` and `aborted` each end a chain:
-  only receipts and errors may follow them.
+  says whether the game had started.) A seat may give a game up: `forfeit`
+  from its connection, in a game of two or one whose other seats are all
+  bots (the server's, or the house's), ends the room as `aborted` with the
+  reason `"<COLOR> forfeited"` and no blame, and the room's description
+  names the seat (`forfeit`, its index). The server's game list counts a
+  forfeited game of two as the other seat's. A forfeit is not signed: like
+  any void it is the server's word, and it settles nothing the chain proves.
+  `after` and `aborted` each end a chain: only receipts and errors may
+  follow them.
 
 What each party keeps:
 

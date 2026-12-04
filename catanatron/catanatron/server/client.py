@@ -332,6 +332,14 @@ class GameClient:
             raise RuntimeError("only a seated client asks for bots")
         await self.connection.send(json.dumps({"type": "add_bot"}))
 
+    async def forfeit(self) -> None:
+        """Give the game up (a seat in a game of two, or one whose other
+        seats are all bots): the room ends void, naming this seat, with no
+        blame. An ``error`` says no."""
+        if self.connection is None or self.seat is None or self.spectate:
+            raise RuntimeError("only a seated client forfeits")
+        await self.connection.send(json.dumps({"type": "forfeit"}))
+
     # ----- playing -----
     async def play(self, decide: Optional[Decide] = None) -> GameResult:
         """Join, play until the game ends, save and verify the transcript.

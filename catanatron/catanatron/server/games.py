@@ -141,6 +141,14 @@ def summarize(record: dict, house_keys: Iterable[str] = ()) -> dict:
                 "points": final["player_state"].get(f"P{index}_ACTUAL_VICTORY_POINTS", 0),
             }
         )
+    winner = _winner(final)
+    forfeit = room.get("forfeit")
+    for seat in seats:
+        if type(forfeit) is int and seat["seat"] == forfeit:
+            seat["forfeit"] = True
+            if winner is None and len(seats) == 2:
+                # A game of two that one seat gave up is the other's.
+                winner = next(s["color"] for s in seats if s is not seat)
     return {
         "game_id": room.get("game_id") or final["game"]["id"],
         "room_id": room["id"],
@@ -149,7 +157,7 @@ def summarize(record: dict, house_keys: Iterable[str] = ()) -> dict:
         "num_players": len(final["colors"]),
         "config": room.get("config") or {},
         "seats": seats,
-        "winner": _winner(final),
+        "winner": winner,
         "actions": len(final["action_records"]),
         "turns": int(final.get("num_turns", 0)),
         "people": sum(1 for s in seats if s["kind"] == "person"),

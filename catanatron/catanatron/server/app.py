@@ -661,6 +661,8 @@ class GameServer:
                         room.on_reveal(seat, peer, request)
                     elif kind == "action" and seat is not None:
                         room.on_action(seat, peer, request)
+                    elif kind == "forfeit" and seat is not None:
+                        room.on_forfeit(seat, peer)
                     elif kind == "seat_bot":
                         if self.house and not house:
                             raise RoomError(

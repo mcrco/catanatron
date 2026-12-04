@@ -1025,6 +1025,12 @@ class Session {
     this.send({ type: "add_bot" });
   }
 
+  // Give the game up: the server ends the room (a void that names this seat).
+  forfeit() {
+    if (!this.seated || !this.game || this.game.over || this.aborted) return;
+    this.send({ type: "forfeit" });
+  }
+
   async act(action) {
     if (!this.pending || this.answered || this.ended || this.halted) return;
     // Only under the commitments this page revealed for.
@@ -1148,6 +1154,7 @@ async function openRoom(roomId) {
 // ===== rendering =====
 function render() {
   if (!session) return;
+  renderForfeit();
   $("#fairness-box").hidden = Boolean(session.replay);
   $("#review").hidden = !session.replay;
   $("#actions").classList.toggle("replay-controls", Boolean(session.replay));
@@ -1495,7 +1502,10 @@ function myPromptText() {
 }
 function promptText() {
   if (session.replay) return replayPromptText();
-  if (session.aborted) return `Void: ${session.aborted.reason}`;
+  if (session.aborted) {
+    const quit = forfeiter(session.aborted);
+    return quit ? forfeitText(quit) : `Void: ${session.aborted.reason}`;
+  }
   const game = session.game;
   if (game.over) {
     if (!game.winner) return "Game over";
@@ -1782,10 +1792,38 @@ function renderFairness() {
   }
 }
 
+// ===== forfeit =====
+// A seat may give up a game of two, or one whose other seats are all bots (the server refuses the rest).
+function mayForfeit() {
+  const s = session;
+  if (!s || s.replay || !s.seated || s.aborted || !s.game || s.game.over || !s.game.color) return false;
+  const others = s.game.seats.filter((seat) => seat.color !== s.game.color);
+  return others.length === 1 || others.every(isBot);
+}
+function renderForfeit() {
+  const element = $("#forfeit");
+  element.hidden = !mayForfeit();
+  element.onclick = () => openModal({ kind: "forfeit" });
+}
+// The color that gave up a void game ("RED forfeited"), or null.
+function forfeiter(aborted) {
+  const found = /^([A-Z]+) forfeited$/.exec((aborted && aborted.reason) || "");
+  return found ? found[1] : null;
+}
+function forfeitText(color) {
+  const game = session.game;
+  if (!game) return `${String(color).toLowerCase()} forfeited`;
+  const said = color === game.color ? "You forfeited" : `${seatName(color)} forfeited`;
+  const other = game.seats.length === 2 ? game.seats.find((seat) => seat.color !== color) : null;
+  if (!other || color === game.color) return said;
+  return `${said}: ${other.color === game.color ? "you win" : `${seatName(other.color)} wins`}`;
+}
+
 // ===== dialogs =====
 // A dialog for a decision closes by itself once that decision is gone.
 function openModal(modal) {
-  ui.modal = { ...modal, seq: modal.kind === "over" || modal.kind === "void" ? null : session.pending && session.pending.env.seq };
+  const stays = modal.kind === "over" || modal.kind === "void" || modal.kind === "forfeit";
+  ui.modal = { ...modal, seq: stays ? null : session.pending && session.pending.env.seq };
   render();
 }
 function closeModal() {
@@ -1909,10 +1947,21 @@ function renderModal() {
       foot.append(button("Withdraw", () => { closeModal(); session.act(cancel); }));
       break;
     }
+    case "forfeit": {
+      if (!mayForfeit()) { ui.modal = null; box.hidden = true; box.innerHTML = ""; return; }
+      const two = s.game.seats.length === 2;
+      setHtml(inner, html`<h2>Forfeit?</h2><p class="muted">${two ? "The game ends now and counts as a loss." : "The game ends now, with no winner."}</p>`);
+      foot.append(button("Forfeit", () => { closeModal(); session.forfeit(); }));
+      foot.append(button("Keep playing", closeModal, "primary"));
+      break;
+    }
     case "over":
     case "void": {
       const game = s.game;
-      if (ui.modal.kind === "void") {
+      const quit = forfeiter(s.aborted);
+      if (ui.modal.kind === "void" && quit) {
+        setHtml(inner, html`<p class="result">${forfeitText(quit)}</p>`);
+      } else if (ui.modal.kind === "void") {
         setHtml(inner, html`<h2>Game void</h2><p class="muted">${s.aborted ? s.aborted.reason : ""}</p>`);
       } else {
         setHtml(inner, html`<p class="result">${promptText()}</p>`);
@@ -1924,7 +1973,7 @@ function renderModal() {
       }
       const name = s.room && s.room.name;
       if (serverInfo.house && name) foot.append(button("Play again", () => { ui.retries = 0; playTable(name); }, "primary"));
-      if (game && game.gameId && ui.modal.kind === "over" && serverInfo.games) {
+      if (game && game.gameId && (ui.modal.kind === "over" || quit) && serverInfo.games) {
         foot.append(button("Review", () => { location.hash = "game=" + game.gameId; }));
       }
       foot.append(button("Board", closeModal));
@@ -2103,7 +2152,9 @@ async function refreshGames() {
     const me = mine ? game.seats.find((s) => sameName(s.name, name)) : null;
     const seats = game.seats.map((s) => html`<span class="seat${s.color === game.winner ? " won" : ""}${me && s.color === me.color ? " me" : ""}" title="${s.name || s.color.toLowerCase()}"><span class="swatch" style="background:${swatch(s.color)}"></span><span class="seat-name">${s.name || s.color.toLowerCase()}</span> <span class="pts">${s.points}</span></span>`);
     let result = html``;
-    if (!game.winner) result = html`<span class="muted">unfinished</span>`;
+    const quit = game.seats.find((s) => s.forfeit);
+    if (me && me.forfeit) result = html`<span>forfeited</span>`;
+    else if (!game.winner) result = html`<span class="muted">${quit ? "forfeited" : "unfinished"}</span>`;
     else if (me) result = me.color === game.winner ? html`<span class="won">won</span>` : html`<span>lost</span>`;
     const accuracy = me && game.analysis && game.analysis.accuracy && game.analysis.accuracy[me.color];
     // Two columns: what the game was (room, when, seats) and what it was for this name.
@@ -2246,7 +2297,11 @@ function renderReplay() {
 function replayPromptText() {
   const r = session;
   if (r.at === 0) return "Start of the game";
-  if (r.game.over) return r.game.winner ? `${seatName(r.game.winner)} wins` : "Game over";
+  if (r.game.over) {
+    const quit = r.data.game.seats.find((seat) => seat.forfeit);
+    if (quit) return r.game.winner ? `${seatName(r.game.winner)} wins: ${seatName(quit.color)} forfeited` : `${seatName(quit.color)} forfeited`;
+    return r.game.winner ? `${seatName(r.game.winner)} wins` : "Game over";
+  }
   return `Move ${r.at} of ${r.length}`;
 }
 
